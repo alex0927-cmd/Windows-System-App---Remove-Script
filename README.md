@@ -2,7 +2,7 @@
 
 Інтерактивний скрипт для **перевірки стану** та **повного видалення** вибраних “хмарних” / вбудованих додатків Windows (Appx, provisioned-пакети, залишки, плитки меню «Пуск»).
 
-<img width="502" height="849" alt="image" src="https://github.com/user-attachments/assets/d0b3d823-ad67-4086-9695-38989795ab43" />
+<img width="674" height="634" alt="image" src="https://github.com/user-attachments/assets/c9c90299-4c03-4972-b942-415214bbe79d" />
 
 
 ## Файли

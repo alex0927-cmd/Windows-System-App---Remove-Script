@@ -32,129 +32,25 @@ echo.
 echo  Папка:  %SCRIPT_DIR%
 echo  Час:    %DATE% %START_TIME%
 echo.
-echo  --- Стан системи ---
-echo    [присутнє]  [вимкнено]  [відсутнє]
-echo.
-call :load_apps_status
-call :show_app_line OneDrive !OD_ST! !OD_VER!
-call :show_app_line Skype !SK_ST! !SK_VER!
-call :show_app_line Teams !TM_ST! !TM_VER!
-call :show_app_line GoogleDrive !GD_ST! !GD_VER!
-call :show_app_line Copilot !CP_ST! !CP_VER!
-call :show_app_line Xbox !XB_ST! !XB_VER!
-call :show_app_line PhoneLink !PL_ST! !PL_VER!
-call :show_app_line Bing !BN_ST! !BN_VER!
-call :show_app_line News !NW_ST! !NW_VER!
-call :show_app_line Weather !WT_ST! !WT_VER!
-call :show_app_line GetHelp !GH_ST! !GH_VER!
-call :show_app_line Tips !TP_ST! !TP_VER!
-call :show_app_line Clipchamp !CC_ST! !CC_VER!
-call :show_app_line LinkedIn !LI_ST! !LI_VER!
-call :show_app_line ToDo !TD_ST! !TD_VER!
+echo  --- Додатки ---
+powershell -NoProfile -ExecutionPolicy Bypass -File "%SCRIPT_DIR%\Remove-Apps.ps1" -Command GetStatus -OutputFormat Table 2^>nul
 echo.
 exit /b
 
-:show_app_line
-set "APP_LABEL=%~1"
-set "APP_ST=%~2"
-if not "%~3"=="" (set "APP_VER=%~3") else (set "APP_VER=")
-if "!APP_LABEL!"=="GoogleDrive" set "APP_LABEL=Google Drive"
-if "!APP_LABEL!"=="PhoneLink" set "APP_LABEL=Phone Link"
-if "!APP_LABEL!"=="News" set "APP_LABEL=Microsoft News"
-if "!APP_LABEL!"=="GetHelp" set "APP_LABEL=Get Help"
-if "!APP_LABEL!"=="Tips" set "APP_LABEL=Tips (Поради)"
-if "!APP_LABEL!"=="ToDo" set "APP_LABEL=Microsoft To Do"
-if /I "!APP_ST!"=="Present" (
-    if not "!APP_VER!"=="" (
-        echo    !APP_LABEL!^:  [присутнє]  v!APP_VER!
-    ) else (
-        echo    !APP_LABEL!^:  [присутнє]
-    )
-) else if /I "!APP_ST!"=="Disabled" (
-    if not "!APP_VER!"=="" (
-        echo    !APP_LABEL!^:  [вимкнено]  v!APP_VER!
-    ) else (
-        echo    !APP_LABEL!^:  [вимкнено]
-    )
-) else (
-    echo    !APP_LABEL!^:  [відсутнє]
-)
-exit /b
 
-:load_apps_status
-set "OD_ST=Absent"
-set "OD_VER="
-set "SK_ST=Absent"
-set "SK_VER="
-set "TM_ST=Absent"
-set "TM_VER="
-set "GD_ST=Absent"
-set "GD_VER="
-set "CP_ST=Absent"
-set "CP_VER="
-set "XB_ST=Absent"
-set "XB_VER="
-set "PL_ST=Absent"
-set "PL_VER="
-set "BN_ST=Absent"
-set "BN_VER="
-set "NW_ST=Absent"
-set "NW_VER="
-set "WT_ST=Absent"
-set "WT_VER="
-set "GH_ST=Absent"
-set "GH_VER="
-set "TP_ST=Absent"
-set "TP_VER="
-set "CC_ST=Absent"
-set "CC_VER="
-set "LI_ST=Absent"
-set "LI_VER="
-set "TD_ST=Absent"
-set "TD_VER="
-for /F "usebackq tokens=1,2,3 delims=|" %%A in (`powershell -NoProfile -ExecutionPolicy Bypass -File "%SCRIPT_DIR%\Remove-Apps.ps1" -Command GetStatus -OutputFormat Brief 2^>nul`) do (
-    if /I "%%A"=="OneDrive" set "OD_ST=%%B" & set "OD_VER=%%C"
-    if /I "%%A"=="Skype" set "SK_ST=%%B" & set "SK_VER=%%C"
-    if /I "%%A"=="Teams" set "TM_ST=%%B" & set "TM_VER=%%C"
-    if /I "%%A"=="GoogleDrive" set "GD_ST=%%B" & set "GD_VER=%%C"
-    if /I "%%A"=="Copilot" set "CP_ST=%%B" & set "CP_VER=%%C"
-    if /I "%%A"=="Xbox" set "XB_ST=%%B" & set "XB_VER=%%C"
-    if /I "%%A"=="PhoneLink" set "PL_ST=%%B" & set "PL_VER=%%C"
-    if /I "%%A"=="Bing" set "BN_ST=%%B" & set "BN_VER=%%C"
-    if /I "%%A"=="News" set "NW_ST=%%B" & set "NW_VER=%%C"
-    if /I "%%A"=="Weather" set "WT_ST=%%B" & set "WT_VER=%%C"
-    if /I "%%A"=="GetHelp" set "GH_ST=%%B" & set "GH_VER=%%C"
-    if /I "%%A"=="Tips" set "TP_ST=%%B" & set "TP_VER=%%C"
-    if /I "%%A"=="Clipchamp" set "CC_ST=%%B" & set "CC_VER=%%C"
-    if /I "%%A"=="LinkedIn" set "LI_ST=%%B" & set "LI_VER=%%C"
-    if /I "%%A"=="ToDo" set "TD_ST=%%B" & set "TD_VER=%%C"
-)
+:action_banner
+cls
+echo.
+echo  ============================================================
+echo    Видалення хмарних додатків
+echo  ============================================================
+echo.
 exit /b
 
 :menu
 call :header
-echo  Оберіть дію:
 echo.
-echo    [1] Видалити OneDrive
-echo    [2] Видалити Skype
-echo    [3] Видалити Teams
-echo    [4] Видалити Google Drive
-echo    [5] Видалити Copilot / M365 Copilot ^(OfficeHub^)
-echo    [6] Видалити Xbox / Game Bar ^(повністю^)
-echo    [7] Видалити Phone Link ^(Смартфон^)
-echo    [8] Видалити Bing
-echo    [9] Видалити News ^(Microsoft Start^)
-echo    [A] Видалити Weather ^(Погода^)
-echo    [B] Видалити Get Help
-echo    [C] Видалити Tips ^(Поради^)
-echo    [D] Видалити Clipchamp
-echo    [E] Видалити LinkedIn
-echo    [G] Видалити To Do ^(Microsoft To Do^)
-echo.
-echo    [H] Детальна перевірка всіх додатків
-echo    [0] Вихід
-echo.
-choice /C 0123456789ABCDEFGH /N /M "  Ваш вибір (0-9, A-H): "
+choice /C 0123456789ABCDEFGH /N /M "  Ваш вибір: "
 if errorlevel 18 goto :action_check_all
 if errorlevel 17 goto :action_remove_todo
 if errorlevel 16 goto :menu
@@ -197,20 +93,16 @@ if errorlevel 2 goto :menu
 exit /b 0
 
 :action_check_all
-call :header
+call :action_banner
 echo  [H] Детальна перевірка
-call :prompt_back
-if errorlevel 1 goto :menu
 echo.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%SCRIPT_DIR%\Remove-Apps.ps1" -Command GetStatus -OutputFormat Full
 call :ask_menu_or_exit
 goto :menu
 
 :action_remove_onedrive
-call :header
+call :action_banner
 echo  [1] OneDrive
-call :prompt_back
-if errorlevel 1 goto :menu
 echo.
 echo  [Крок 1/2] Перевірка...
 echo.
@@ -224,7 +116,6 @@ if %RC% equ 0 (
 )
 echo  [УВАГА] Буде видалено Microsoft OneDrive.
 call :confirm_remove
-if errorlevel 1 goto :menu
 echo.
 echo  [Крок 2/2] Видалення ^(може тривати кілька хвилин^)...
 echo.
@@ -233,10 +124,8 @@ call :ask_menu_or_exit
 goto :menu
 
 :action_remove_skype
-call :header
+call :action_banner
 echo  [2] Skype
-call :prompt_back
-if errorlevel 1 goto :menu
 echo.
 echo  [Крок 1/2] Перевірка...
 echo.
@@ -251,7 +140,6 @@ if %RC% equ 0 (
 echo  [УВАГА] Буде видалено Skype.
 echo         Skype for Business ^(Office^) може потребувати Office ODT.
 call :confirm_remove
-if errorlevel 1 goto :menu
 echo.
 echo  [Крок 2/2] Видалення...
 echo.
@@ -260,10 +148,8 @@ call :ask_menu_or_exit
 goto :menu
 
 :action_remove_teams
-call :header
+call :action_banner
 echo  [3] Teams
-call :prompt_back
-if errorlevel 1 goto :menu
 echo.
 echo  [Крок 1/2] Перевірка...
 echo.
@@ -277,7 +163,6 @@ if %RC% equ 0 (
 )
 echo  [УВАГА] Буде видалено Microsoft Teams.
 call :confirm_remove
-if errorlevel 1 goto :menu
 echo.
 echo  [Крок 2/2] Видалення ^(може тривати кілька хвилин^)...
 echo.
@@ -286,10 +171,8 @@ call :ask_menu_or_exit
 goto :menu
 
 :action_remove_gdrive
-call :header
+call :action_banner
 echo  [4] Google Drive
-call :prompt_back
-if errorlevel 1 goto :menu
 echo.
 echo  [Крок 1/2] Перевірка...
 echo.
@@ -303,7 +186,6 @@ if %RC% equ 0 (
 )
 echo  [УВАГА] Буде видалено Google Drive.
 call :confirm_remove
-if errorlevel 1 goto :menu
 echo.
 echo  [Крок 2/2] Видалення...
 echo.
@@ -312,10 +194,8 @@ call :ask_menu_or_exit
 goto :menu
 
 :action_remove_copilot
-call :header
+call :action_banner
 echo  [5] Copilot
-call :prompt_back
-if errorlevel 1 goto :menu
 echo.
 echo  [Крок 1/2] Перевірка...
 echo.
@@ -323,14 +203,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%SCRIPT_DIR%\Remove-Apps.ps
 set "RC=%ERRORLEVEL%"
 echo.
 if %RC% equ 0 (
-    echo  [i] Copilot відсутній.
-    call :ask_menu_or_exit
-    goto :menu
+    echo  [i] Copilot як окремий додаток не знайдено.
+    echo      Якщо Copilot ще видно в Пуск або на панелі задач —
+    choice /C YN /N /M "  Примусово вимкнути Copilot (політики)? "
+    if errorlevel 2 (
+        call :ask_menu_or_exit
+        goto :menu
+    )
+    goto :action_remove_copilot_run
 )
 echo  [УВАГА] Буде повністю видалено Microsoft Copilot.
 echo         Також буде вимкнено Copilot у Windows ^(політики^).
 call :confirm_remove
-if errorlevel 1 goto :menu
+
+:action_remove_copilot_run
 echo.
 echo  [Крок 2/2] Видалення ^(може тривати кілька хвилин^)...
 echo.
@@ -339,10 +225,8 @@ call :ask_menu_or_exit
 goto :menu
 
 :action_remove_xbox
-call :header
+call :action_banner
 echo  [6] Xbox / Game Bar
-call :prompt_back
-if errorlevel 1 goto :menu
 echo.
 echo  [Крок 1/2] Перевірка...
 echo.
@@ -358,7 +242,6 @@ echo  [УВАГА] Буде повністю видалено Xbox / Game Bar.
 echo         Appx, компоненти Windows, папки Xbox.
 echo         Win+G ^(Game Bar^) більше не працюватиме.
 call :confirm_remove
-if errorlevel 1 goto :menu
 echo.
 echo  [Крок 2/2] Видалення ^(може тривати кілька хвилин^)...
 echo.
@@ -367,10 +250,8 @@ call :ask_menu_or_exit
 goto :menu
 
 :action_remove_phonelink
-call :header
+call :action_banner
 echo  [7] Phone Link ^(Смартфон^)
-call :prompt_back
-if errorlevel 1 goto :menu
 echo.
 echo  [Крок 1/2] Перевірка...
 echo.
@@ -385,7 +266,6 @@ if %RC% equ 0 (
 echo  [УВАГА] Буде повністю видалено Phone Link ^(Смартфон^).
 echo         Microsoft.YourPhone, CrossDevice, папки синхронізації.
 call :confirm_remove
-if errorlevel 1 goto :menu
 echo.
 echo  [Крок 2/2] Видалення ^(може тривати кілька хвилин^)...
 echo.
@@ -394,10 +274,8 @@ call :ask_menu_or_exit
 goto :menu
 
 :action_remove_bing
-call :header
+call :action_banner
 echo  [8] Bing
-call :prompt_back
-if errorlevel 1 goto :menu
 echo.
 echo  [Крок 1/2] Перевірка...
 echo.
@@ -411,7 +289,6 @@ if %RC% equ 0 (
 )
 echo  [УВАГА] Буде видалено Bing ^(Microsoft.BingSearch^).
 call :confirm_remove
-if errorlevel 1 goto :menu
 echo.
 echo  [Крок 2/2] Видалення...
 echo.
@@ -420,10 +297,8 @@ call :ask_menu_or_exit
 goto :menu
 
 :action_remove_news
-call :header
+call :action_banner
 echo  [9] Microsoft News ^(Start^)
-call :prompt_back
-if errorlevel 1 goto :menu
 echo.
 echo  [Крок 1/2] Перевірка...
 echo.
@@ -437,7 +312,6 @@ if %RC% equ 0 (
 )
 echo  [УВАГА] Буде видалено Microsoft News / Start ^(Microsoft.BingNews^).
 call :confirm_remove
-if errorlevel 1 goto :menu
 echo.
 echo  [Крок 2/2] Видалення...
 echo.
@@ -446,10 +320,8 @@ call :ask_menu_or_exit
 goto :menu
 
 :action_remove_weather
-call :header
+call :action_banner
 echo  [A] Weather ^(Погода^)
-call :prompt_back
-if errorlevel 1 goto :menu
 echo.
 echo  [Крок 1/2] Перевірка...
 echo.
@@ -463,7 +335,6 @@ if %RC% equ 0 (
 )
 echo  [УВАГА] Буде видалено Weather ^(Microsoft.BingWeather^).
 call :confirm_remove
-if errorlevel 1 goto :menu
 echo.
 echo  [Крок 2/2] Видалення...
 echo.
@@ -472,10 +343,8 @@ call :ask_menu_or_exit
 goto :menu
 
 :action_remove_gethelp
-call :header
+call :action_banner
 echo  [B] Get Help
-call :prompt_back
-if errorlevel 1 goto :menu
 echo.
 echo  [Крок 1/2] Перевірка...
 echo.
@@ -489,7 +358,6 @@ if %RC% equ 0 (
 )
 echo  [УВАГА] Буде видалено Get Help ^(Microsoft.GetHelp^).
 call :confirm_remove
-if errorlevel 1 goto :menu
 echo.
 echo  [Крок 2/2] Видалення...
 echo.
@@ -498,10 +366,8 @@ call :ask_menu_or_exit
 goto :menu
 
 :action_remove_tips
-call :header
+call :action_banner
 echo  [C] Tips ^(Поради^)
-call :prompt_back
-if errorlevel 1 goto :menu
 echo.
 echo  [Крок 1/2] Перевірка...
 echo.
@@ -515,7 +381,6 @@ if %RC% equ 0 (
 )
 echo  [УВАГА] Буде видалено Tips ^(Microsoft.Getstarted / GetTips^).
 call :confirm_remove
-if errorlevel 1 goto :menu
 echo.
 echo  [Крок 2/2] Видалення...
 echo.
@@ -524,10 +389,8 @@ call :ask_menu_or_exit
 goto :menu
 
 :action_remove_clipchamp
-call :header
+call :action_banner
 echo  [D] Clipchamp
-call :prompt_back
-if errorlevel 1 goto :menu
 echo.
 echo  [Крок 1/2] Перевірка...
 echo.
@@ -541,7 +404,6 @@ if %RC% equ 0 (
 )
 echo  [УВАГА] Буде видалено Clipchamp ^(Clipchamp.Clipchamp^).
 call :confirm_remove
-if errorlevel 1 goto :menu
 echo.
 echo  [Крок 2/2] Видалення...
 echo.
@@ -550,10 +412,8 @@ call :ask_menu_or_exit
 goto :menu
 
 :action_remove_linkedin
-call :header
+call :action_banner
 echo  [E] LinkedIn
-call :prompt_back
-if errorlevel 1 goto :menu
 echo.
 echo  [Крок 1/2] Перевірка...
 echo.
@@ -567,7 +427,6 @@ if %RC% equ 0 (
 )
 echo  [УВАГА] Буде видалено LinkedIn ^(LinkedIn.LinkedIn^).
 call :confirm_remove
-if errorlevel 1 goto :menu
 echo.
 echo  [Крок 2/2] Видалення...
 echo.
@@ -576,10 +435,8 @@ call :ask_menu_or_exit
 goto :menu
 
 :action_remove_todo
-call :header
+call :action_banner
 echo  [G] Microsoft To Do
-call :prompt_back
-if errorlevel 1 goto :menu
 echo.
 echo  [Крок 1/2] Перевірка...
 echo.
@@ -593,7 +450,6 @@ if %RC% equ 0 (
 )
 echo  [УВАГА] Буде видалено Microsoft To Do ^(Microsoft.Todos^).
 call :confirm_remove
-if errorlevel 1 goto :menu
 echo.
 echo  [Крок 2/2] Видалення...
 echo.

@@ -4,7 +4,7 @@ param(
     [ValidateSet('GetStatus', 'CheckOneDrive', 'CheckSkype', 'CheckTeams', 'CheckGoogleDrive', 'CheckCopilot', 'CheckXbox', 'CheckPhoneLink', 'CheckBing', 'CheckNews', 'CheckWeather', 'CheckGetHelp', 'CheckTips', 'CheckClipchamp', 'CheckLinkedIn', 'CheckToDo', 'RemoveOneDrive', 'RemoveSkype', 'RemoveTeams', 'RemoveGoogleDrive', 'RemoveCopilot', 'RemoveXbox', 'RemovePhoneLink', 'RemoveBing', 'RemoveNews', 'RemoveWeather', 'RemoveGetHelp', 'RemoveTips', 'RemoveClipchamp', 'RemoveLinkedIn', 'RemoveToDo')]
     [string]$Command = 'GetStatus',
 
-    [ValidateSet('Brief', 'Full')]
+    [ValidateSet('Brief', 'Full', 'Table')]
     [string]$OutputFormat = 'Full'
 )
 
@@ -225,6 +225,78 @@ function Get-AppxAllUserStoreEntries {
     return @($items)
 }
 
+function Get-VersionFromAppxPackageName {
+    param([string]$Name)
+
+    if ([string]::IsNullOrWhiteSpace($Name)) { return '' }
+    if ($Name -match '_([\d\.]+)_') { return [string]$Matches[1] }
+    return ''
+}
+
+function Resolve-AppStatusVersion {
+    param(
+        [array]$Items = @(),
+        [array]$DisabledItems = @(),
+        [string[]]$AppxPatterns = @(),
+        [scriptblock]$ExtraResolver = $null
+    )
+
+    foreach ($source in @($Items, $DisabledItems)) {
+        $ver = ($source | Where-Object { $_.Version } | Select-Object -First 1).Version
+        if ($ver) { return [string]$ver }
+    }
+
+    if ($AppxPatterns.Count -gt 0) {
+        $ver = (Get-AppxAllUserStoreEntries -Patterns $AppxPatterns | Select-Object -First 1).Version
+        if ($ver) { return [string]$ver }
+
+        if (Test-IsAdministrator) {
+            foreach ($pkg in (Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue)) {
+                foreach ($pattern in $AppxPatterns) {
+                    if ($pkg.DisplayName -notmatch $pattern) { continue }
+                    $ver = Get-VersionFromAppxPackageName ([string]$pkg.PackageName)
+                    if (-not $ver) { $ver = Get-VersionFromAppxPackageName ([string]$pkg.DisplayName) }
+                    if ($ver) { return $ver }
+                }
+            }
+        }
+
+        $appsRoot = Join-Path ${env:ProgramFiles} 'WindowsApps'
+        if (Test-Path -LiteralPath $appsRoot) {
+            foreach ($dir in (Get-ChildItem -LiteralPath $appsRoot -Directory -ErrorAction SilentlyContinue)) {
+                foreach ($pattern in $AppxPatterns) {
+                    if ($dir.Name -notmatch $pattern) { continue }
+                    $ver = Get-VersionFromAppxPackageName $dir.Name
+                    if ($ver) { return $ver }
+                }
+            }
+        }
+
+        $packagesRoot = Join-Path $env:LOCALAPPDATA 'Packages'
+        if (Test-Path -LiteralPath $packagesRoot) {
+            foreach ($dir in (Get-ChildItem -LiteralPath $packagesRoot -Directory -ErrorAction SilentlyContinue)) {
+                foreach ($pattern in $AppxPatterns) {
+                    if ($dir.Name -notmatch $pattern) { continue }
+                    $ver = Get-VersionFromAppxPackageName $dir.Name
+                    if ($ver) { return $ver }
+                }
+            }
+        }
+    }
+
+    if ($ExtraResolver) {
+        $ver = & $ExtraResolver
+        if ($ver) { return [string]$ver }
+    }
+
+    foreach ($item in $DisabledItems) {
+        $ver = Get-VersionFromAppxPackageName ([string]$item.Name)
+        if ($ver) { return $ver }
+    }
+
+    return ''
+}
+
 function Get-AppxPackagesByPatterns {
     param(
         [Parameter(Mandatory)][string[]]$Patterns,
@@ -270,21 +342,24 @@ function Get-AppxRemnantItems {
     $items = @()
     foreach ($entry in (Get-AppxAllUserStoreEntries -Patterns $Patterns)) {
         $items += [PSCustomObject]@{
-            Name = "Образ Windows (AllUserStore): $($entry.Name)"
-            Path = $entry.Path
+            Name    = "Образ Windows (AllUserStore): $($entry.Name)"
+            Path    = $entry.Path
+            Version = [string]$entry.Version
         }
     }
 
     if (Test-IsAdministrator) {
         foreach ($pkg in (Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue)) {
             foreach ($pattern in $Patterns) {
-                if ($pkg.DisplayName -match $pattern) {
-                    $items += [PSCustomObject]@{
-                        Name = "Provisioned: $($pkg.DisplayName)"
-                        Path = ''
-                    }
-                    break
+                if ($pkg.DisplayName -notmatch $pattern) { continue }
+                $version = Get-VersionFromAppxPackageName ([string]$pkg.PackageName)
+                if (-not $version) { $version = Get-VersionFromAppxPackageName ([string]$pkg.DisplayName) }
+                $items += [PSCustomObject]@{
+                    Name    = "Provisioned: $($pkg.DisplayName)"
+                    Path    = ''
+                    Version = $version
                 }
+                break
             }
         }
     }
@@ -380,11 +455,22 @@ function Get-OneDriveDisabledItems {
 
 function Get-OneDriveStatus {
     $items = @(Get-OneDriveComponents)
-    $ver = ($items | Where-Object { $_.Version } | Select-Object -First 1).Version
+    $disabledItems = @(Get-OneDriveDisabledItems)
     $state = Resolve-AppState -Present (Test-OneDriveInstalled) -DisabledRemnants (Test-OneDriveDisabledRemnants)
+    $ver = Resolve-AppStatusVersion -Items $items -DisabledItems $disabledItems -ExtraResolver {
+        foreach ($p in (Get-OneDriveSetupPaths)) {
+            if (-not (Test-Path -LiteralPath $p)) { continue }
+            return [string](Get-Item -LiteralPath $p).VersionInfo.FileVersion
+        }
+        $exe = Join-Path $env:LOCALAPPDATA 'Microsoft\OneDrive\OneDrive.exe'
+        if (Test-Path -LiteralPath $exe) {
+            return [string](Get-Item -LiteralPath $exe).VersionInfo.FileVersion
+        }
+        return ''
+    }
     $note = if ($state -eq 'Disabled') { 'Програму видалено, залишились папки синхронізації' } else { '' }
     New-AppStatus -Id 'OneDrive' -Name 'Microsoft OneDrive' -State $state -Version $ver `
-        -Items $items -DisabledItems @(Get-OneDriveDisabledItems) -StateNote $note
+        -Items $items -DisabledItems $disabledItems -StateNote $note
 }
 
 function Invoke-RemoveOneDrive {
@@ -473,7 +559,7 @@ function Test-SkypeDisabledRemnants { return $false }
 
 function Get-SkypeStatus {
     $items = @(Get-SkypeComponents)
-    $ver = ($items | Where-Object { $_.Version } | Select-Object -First 1).Version
+    $ver = Resolve-AppStatusVersion -Items $items
     $present = ($items.Count -gt 0)
     $state = Resolve-AppState -Present $present -DisabledRemnants $false
     New-AppStatus -Id 'Skype' -Name 'Skype' -State $state -Version $ver -Items $items
@@ -629,8 +715,9 @@ function Get-TeamsDisabledItems {
     }
     foreach ($entry in (Get-AppxAllUserStoreEntries -Patterns @('MSTeams'))) {
         $items += [PSCustomObject]@{
-            Name = "Образ Windows (AllUserStore): $($entry.Name)"
-            Path = $entry.Path
+            Name    = "Образ Windows (AllUserStore): $($entry.Name)"
+            Path    = $entry.Path
+            Version = [string]$entry.Version
         }
     }
     return @($items)
@@ -638,16 +725,14 @@ function Get-TeamsDisabledItems {
 
 function Get-TeamsStatus {
     $items = @(Get-TeamsComponents)
-    $ver = ($items | Where-Object { $_.Version } | Select-Object -First 1).Version
-    if (-not $ver) {
-        $ver = (Get-AppxAllUserStoreEntries -Patterns @('MSTeams') | Select-Object -First 1).Version
-    }
+    $disabledItems = @(Get-TeamsDisabledItems)
+    $ver = Resolve-AppStatusVersion -Items $items -DisabledItems $disabledItems -AppxPatterns @('MSTeams')
     $state = Resolve-AppState -Present (Test-TeamsInstalled) -DisabledRemnants (Test-TeamsDisabledRemnants)
     $note = if ($state -eq 'Disabled') {
         'Teams видалено для користувача; пакет або дані лишились у системі'
     } else { '' }
     New-AppStatus -Id 'Teams' -Name 'Microsoft Teams' -State $state -Version $ver `
-        -Items $items -DisabledItems @(Get-TeamsDisabledItems) -StateNote $note
+        -Items $items -DisabledItems $disabledItems -StateNote $note
 }
 
 function Invoke-RemoveTeams {
@@ -763,8 +848,20 @@ function Test-GoogleDriveDisabledRemnants {
 
 function Get-GoogleDriveStatus {
     $items = if (Test-GoogleDriveInstalled) { @(Get-GoogleDriveComponents) } else { @() }
-    $ver = ($items | Where-Object { $_.Version } | Select-Object -First 1).Version
     $disabledItems = @(Get-GoogleDriveDisabledItems)
+    $ver = Resolve-AppStatusVersion -Items $items -DisabledItems $disabledItems -ExtraResolver {
+        foreach ($path in @(
+            (Join-Path $env:LOCALAPPDATA 'Google\DriveFS'),
+            (Join-Path ${env:ProgramFiles} 'Google\Drive File Stream'),
+            (Join-Path ${env:ProgramFiles(x86)} 'Google\Drive File Stream')
+        )) {
+            if (-not (Test-Path -LiteralPath $path)) { continue }
+            $exe = Get-ChildItem -LiteralPath $path -Filter 'GoogleDriveFS.exe' -Recurse -ErrorAction SilentlyContinue |
+                Select-Object -First 1
+            if ($exe) { return [string]$exe.VersionInfo.FileVersion }
+        }
+        return ''
+    }
     $state = Resolve-AppState -Present (Test-GoogleDriveInstalled) -DisabledRemnants (Test-GoogleDriveDisabledRemnants)
     $note = if ($state -eq 'Disabled') { 'Програму видалено, залишились файли на диску' } else { '' }
     New-AppStatus -Id 'GoogleDrive' -Name 'Google Drive' -State $state -Version $ver `
@@ -815,6 +912,30 @@ function Get-CopilotAppxPatterns {
         'MicrosoftWindows\.Client\.WebExperience',
         'Microsoft\.MicrosoftOfficeHub'
     )
+}
+
+function Get-CopilotSearchPatterns {
+    return @(
+        'Copilot',
+        'Microsoft\.MicrosoftOfficeHub',
+        'MicrosoftWindows\.Client\.WebExperience',
+        'Microsoft\.Copilot',
+        'Microsoft\.Windows\.Ai'
+    )
+}
+
+function Get-CopilotLayoutRegexes {
+    return @(
+        ',\{"applicationId":"(?:Microsoft\.MicrosoftOfficeHub|Microsoft\.Copilot|MicrosoftWindows\.Client\.WebExperience|Microsoft\.Windows\.Ai)[^"]*"[^\}]*"targetedContentTileId":"[^"]+"\}',
+        '\{"applicationId":"(?:Microsoft\.MicrosoftOfficeHub|Microsoft\.Copilot|MicrosoftWindows\.Client\.WebExperience|Microsoft\.Windows\.Ai)[^"]*"[^\}]*"targetedContentTileId":"[^"]+"\},'
+    )
+}
+
+function Test-CopilotTaskbarButtonEnabled {
+    $val = Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' `
+        -Name 'ShowCopilotButton' -ErrorAction SilentlyContinue
+    if (-not $val -or $null -eq $val.ShowCopilotButton) { return $false }
+    return ([int]$val.ShowCopilotButton -ne 0)
 }
 
 function Get-CopilotAppxPackages {
@@ -876,18 +997,38 @@ function Get-CopilotComponents {
         $items += $entry
     }
 
+    foreach ($pin in (Get-ProgrammableTilePinItems -SearchPatterns (Get-CopilotSearchPatterns))) {
+        $id = "Pin|$($pin.Path)"
+        if ($seen.ContainsKey($id)) { continue }
+        $seen[$id] = $true
+        $items += [PSCustomObject]@{
+            Name    = $pin.Name
+            Version = ''
+            Path    = $pin.Path
+        }
+    }
+
+    if (Test-CopilotTaskbarButtonEnabled) {
+        $items += [PSCustomObject]@{
+            Name    = 'Кнопка Copilot на панелі задач'
+            Version = ''
+            Path    = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\ShowCopilotButton'
+        }
+    }
+
     return @($items)
 }
 
 function Test-CopilotInstalled {
     if (@(Get-CopilotAppxPackages).Count -gt 0) { return $true }
     if (@(Get-UninstallEntries -Pattern '^Microsoft Copilot|Copilot$').Count -gt 0) { return $true }
+    if (Test-ProgrammableTilePinPresent -SearchPatterns (Get-CopilotSearchPatterns)) { return $true }
+    if (Test-CopilotTaskbarButtonEnabled) { return $true }
     return $false
 }
 
 function Test-CopilotDisabledRemnants {
     if (Test-CopilotInstalled) { return $false }
-    if (Test-CopilotPolicyDisabled) { return $true }
     if (Test-Path -LiteralPath 'C:\Program Files (x86)\Microsoft\Copilot') { return $true }
     return @(Get-AppxRemnantItems -Patterns (Get-CopilotAppxPatterns)).Count -gt 0
 }
@@ -907,12 +1048,16 @@ function Get-CopilotDisabledItems {
 
 function Get-CopilotStatus {
     $items = if (Test-CopilotInstalled) { @(Get-CopilotComponents) } else { @() }
-    $appx = @(Get-CopilotAppxPackages)
-    $ver = ($appx | Select-Object -First 1).Version
+    $disabledItems = @(Get-CopilotDisabledItems)
+    $ver = Resolve-AppStatusVersion -Items $items -DisabledItems $disabledItems -AppxPatterns (Get-CopilotAppxPatterns)
     $state = Resolve-AppState -Present (Test-CopilotInstalled) -DisabledRemnants (Test-CopilotDisabledRemnants)
-    $note = if ($state -eq 'Disabled') { 'Copilot / M365 Copilot видалено; залишились політики або пакет у образі Windows' } else { '' }
+    $note = if ($state -eq 'Disabled') {
+        'Copilot / M365 Copilot видалено; залишився provisioned-пакет у образі Windows'
+    } elseif ($state -eq 'Absent' -and (Test-CopilotPolicyDisabled)) {
+        'Copilot вимкнено політиками Windows'
+    } else { '' }
     New-AppStatus -Id 'Copilot' -Name 'Microsoft Copilot / M365 Copilot' -State $state -Version $ver `
-        -Items $items -DisabledItems @(Get-CopilotDisabledItems) -StateNote $note
+        -Items $items -DisabledItems $disabledItems -StateNote $note
 }
 
 function Test-CopilotNeedsRemoval {
@@ -997,8 +1142,18 @@ function Invoke-RemoveCopilot {
     $step = 0
     $patterns = Get-CopilotAppxPatterns
     $pattern = ($patterns -join '|')
+    $searchPatterns = Get-CopilotSearchPatterns
 
-    if (Test-CopilotInstalled) {
+    if (Test-ProgrammableTilePinPresent -SearchPatterns $searchPatterns) {
+        $step++
+        Write-Host "  ── Крок $($step): закріплення в меню Пуск ──" -ForegroundColor White
+        if (Remove-ProgrammableTilePins -SearchPatterns $searchPatterns -LayoutRegexes (Get-CopilotLayoutRegexes) -Label 'Copilot / M365 Copilot') {
+            $removed = $true
+        }
+        Write-Host ""
+    }
+
+    if (@(Get-CopilotAppxPackages).Count -gt 0) {
         foreach ($pkg in @(Get-CopilotAppxPackages)) {
             $step++
             Write-Host "  ── Крок $($step): $($pkg.Name) ──" -ForegroundColor White
@@ -1051,8 +1206,8 @@ function Invoke-RemoveCopilot {
     $stillRemnants = Test-AppxPatternsRemnants -Patterns $patterns
     Write-Host ""
     if (-not $stillInstalled -and -not $stillRemnants) {
-        Write-StatusLine 'OK' 'Copilot / M365 Copilot повністю видалено' 'Green'
-        Write-Host "  Перезавантажте ПК, якщо запис ще видно в меню «Пуск»." -ForegroundColor Gray
+        Write-StatusLine 'OK' 'Copilot / M365 Copilot повністю видалено або вимкнено' 'Green'
+        Write-Host "  Перезавантажте ПК, якщо Copilot ще видно в меню «Пуск» або на панелі задач." -ForegroundColor Gray
         exit 0
     }
     if (-not $stillInstalled -and $stillRemnants) {
@@ -1190,8 +1345,9 @@ function Get-XboxDisabledItems {
     $items = @()
     foreach ($pkg in (Get-XboxSystemRemnants)) {
         $items += [PSCustomObject]@{
-            Name = "Системний залишок: $($pkg.Name)"
-            Path = [string]$pkg.InstallLocation
+            Name    = "Системний залишок: $($pkg.Name)"
+            Path    = [string]$pkg.InstallLocation
+            Version = [string]$pkg.Version
         }
     }
     foreach ($svcName in (Get-XboxServiceNames)) {
@@ -1240,14 +1396,19 @@ function Get-XboxStatus {
         }
     }
 
-    $ver = ($presentItems | Where-Object { $_.Version } | Select-Object -First 1).Version
-    if (-not $ver) { $ver = (Get-XboxSystemRemnants | Select-Object -First 1).Version }
+    $disabledItems = @(Get-XboxDisabledItems)
+    $ver = Resolve-AppStatusVersion -Items $presentItems -DisabledItems $disabledItems `
+        -AppxPatterns (Get-XboxAppxPatterns) -ExtraResolver {
+        $v = (Get-XboxSystemRemnants | Select-Object -First 1).Version
+        if ($v) { return [string]$v }
+        return ''
+    }
     $state = Resolve-AppState -Present (Test-XboxInstalled) -DisabledRemnants (Test-XboxDisabledRemnants)
     $note = if ($state -eq 'Disabled') {
         'Xbox App видалено; залишились служби Windows або системні файли (видалення заборонено Microsoft)'
     } else { '' }
     New-AppStatus -Id 'Xbox' -Name 'Microsoft Xbox / Game Bar' -State $state -Version ([string]$ver) `
-        -Items $presentItems -DisabledItems @(Get-XboxDisabledItems) -StateNote $note
+        -Items $presentItems -DisabledItems $disabledItems -StateNote $note
 }
 
 function Remove-GameBarRegistry {
@@ -1486,7 +1647,15 @@ function Get-PhoneLinkAppxPatterns {
 }
 
 function Get-PhoneLinkServiceNames {
-    return @('PhoneSvc')
+    return @('PhoneSvc', 'CDPUserSvc')
+}
+
+function Get-PhoneLinkServices {
+    $services = @()
+    foreach ($pattern in (Get-PhoneLinkServiceNames)) {
+        $services += @(Get-Service -Name "$pattern*" -ErrorAction SilentlyContinue)
+    }
+    return @($services | Sort-Object Name -Unique)
 }
 
 function Get-PhoneLinkAppxPackages {
@@ -1539,7 +1708,7 @@ function Test-PhoneLinkDisabledRemnants {
     if (Test-PhoneLinkInstalled) { return $false }
     if (@(Get-PhoneLinkLeftoverPaths).Count -gt 0) { return $true }
     foreach ($svcName in (Get-PhoneLinkServiceNames)) {
-        $svc = Get-Service -Name $svcName -ErrorAction SilentlyContinue
+        $svc = Get-Service -Name "$svcName*" -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($svc -and $svc.StartType -ne 'Disabled') { return $true }
     }
     return @(Get-AppxRemnantItems -Patterns (Get-PhoneLinkAppxPatterns)).Count -gt 0
@@ -1552,11 +1721,10 @@ function Get-PhoneLinkDisabledItems {
     foreach ($path in (Get-PhoneLinkLeftoverPaths)) {
         $items += [PSCustomObject]@{ Name = 'Залишкова папка'; Path = $path }
     }
-    foreach ($svcName in (Get-PhoneLinkServiceNames)) {
-        $svc = Get-Service -Name $svcName -ErrorAction SilentlyContinue
-        if (-not $svc) { continue }
+    foreach ($svc in (Get-PhoneLinkServices)) {
+        if ($svc.StartType -eq 'Disabled') { continue }
         $items += [PSCustomObject]@{
-            Name = "Служба: $svcName ($($svc.StartType))"
+            Name = "Служба: $($svc.Name) ($($svc.StartType))"
             Path = 'services.msc'
         }
     }
@@ -1577,34 +1745,50 @@ function Get-PhoneLinkStatus {
         $items += $entry
     }
 
-    $ver = ($items | Where-Object { $_.Version } | Select-Object -First 1).Version
+    $disabledItems = @(Get-PhoneLinkDisabledItems)
+    $ver = Resolve-AppStatusVersion -Items $items -DisabledItems $disabledItems -AppxPatterns (Get-PhoneLinkAppxPatterns)
     $state = Resolve-AppState -Present (Test-PhoneLinkInstalled) -DisabledRemnants (Test-PhoneLinkDisabledRemnants)
     $note = if ($state -eq 'Disabled') { 'Phone Link видалено; залишились папки або служба PhoneSvc' } else { '' }
     New-AppStatus -Id 'PhoneLink' -Name 'Phone Link (Смартфон)' -State $state -Version ([string]$ver) `
-        -Items $items -DisabledItems @(Get-PhoneLinkDisabledItems) -StateNote $note
+        -Items $items -DisabledItems $disabledItems -StateNote $note
 }
 
 function Stop-PhoneLinkProcesses {
-    Get-Process -Name 'YourPhoneApp', 'PhoneExperienceHost', 'CrossDeviceService' -ErrorAction SilentlyContinue |
+    $names = @(
+        'YourPhoneApp', 'PhoneExperienceHost', 'CrossDeviceService',
+        'Microsoft.YourPhone', 'PhoneLink'
+    )
+    Get-Process -Name $names -ErrorAction SilentlyContinue |
         Stop-Process -Force -ErrorAction SilentlyContinue
+
+    Get-Process -ErrorAction SilentlyContinue | Where-Object {
+        $_.Path -and $_.Path -match 'YourPhone|CrossDevice|PhoneLink|ConnectedDevicesPlatform'
+    } | Stop-Process -Force -ErrorAction SilentlyContinue
+}
+
+function Stop-PhoneLinkServices {
+    $changed = $false
+    foreach ($svc in (Get-PhoneLinkServices)) {
+        try {
+            if ($svc.Status -eq 'Running') {
+                Stop-Service -Name $svc.Name -Force -ErrorAction Stop
+            }
+            if ($svc.StartType -ne 'Disabled') {
+                Set-Service -Name $svc.Name -StartupType Disabled -ErrorAction Stop
+            }
+            $changed = $true
+        } catch {
+            Write-Host "  [!] $($svc.Name) — $($_.Exception.Message)" -ForegroundColor Yellow
+        }
+    }
+    return $changed
 }
 
 function Disable-PhoneLinkService {
-    Write-Host "  [i] Зупинка служби Phone Link (PhoneSvc)..." -ForegroundColor Cyan
-    $changed = $false
-    foreach ($svcName in (Get-PhoneLinkServiceNames)) {
-        $svc = Get-Service -Name $svcName -ErrorAction SilentlyContinue
-        if (-not $svc) { continue }
-        try {
-            if ($svc.Status -eq 'Running') {
-                Stop-Service -Name $svcName -Force -ErrorAction Stop
-            }
-            Set-Service -Name $svcName -StartupType Disabled -ErrorAction Stop
-            Write-Host "  [OK] $svcName — зупинено (Windows не дозволяє видалити службу)" -ForegroundColor Green
-            $changed = $true
-        } catch {
-            Write-Host "  [!] $svcName — $($_.Exception.Message)" -ForegroundColor Yellow
-        }
+    Write-Host "  [i] Зупинка служб Phone Link / Connected Devices..." -ForegroundColor Cyan
+    $changed = Stop-PhoneLinkServices
+    foreach ($svc in (Get-PhoneLinkServices)) {
+        Write-Host "  [OK] $($svc.Name) — $($svc.Status), $($svc.StartType) (системна служба, видалення неможливе)" -ForegroundColor Green
     }
     return $changed
 }
@@ -1651,17 +1835,39 @@ function Remove-ProvisionedPhoneLinkPackages {
 }
 
 function Remove-PhoneLinkLeftoverFolders {
+    param([int]$MaxAttempts = 3)
+
     $removed = $false
-    foreach ($path in (Get-PhoneLinkLeftoverPaths)) {
-        Write-Host "  [i] Папка: $path" -ForegroundColor Cyan
-        try {
-            Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction Stop
-            Write-Host "  [OK] Видалено" -ForegroundColor Green
-            $removed = $true
-        } catch {
-            Write-Host "  [!] $($_.Exception.Message)" -ForegroundColor Yellow
+    $paths = @(Get-PhoneLinkLeftoverPaths)
+    if ($paths.Count -eq 0) { return $false }
+
+    for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
+        Stop-PhoneLinkProcesses
+        Stop-PhoneLinkServices | Out-Null
+        Start-Sleep -Seconds 2
+
+        $remaining = @()
+        foreach ($path in $paths) {
+            if (-not (Test-Path -LiteralPath $path)) { continue }
+
+            Write-Host "  [i] Папка: $path" -ForegroundColor Cyan
+            try {
+                Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction Stop
+                Write-Host "  [OK] Видалено" -ForegroundColor Green
+                $removed = $true
+            } catch {
+                Write-Host "  [!] $($_.Exception.Message)" -ForegroundColor Yellow
+                $remaining += $path
+            }
+        }
+
+        if ($remaining.Count -eq 0) { break }
+        $paths = @($remaining)
+        if ($attempt -lt $MaxAttempts) {
+            Write-Host "  [i] Повторна спроба ($($attempt + 1)/$MaxAttempts)..." -ForegroundColor Gray
         }
     }
+
     return $removed
 }
 
@@ -1686,6 +1892,7 @@ function Invoke-RemovePhoneLink {
     Write-Host ""
 
     Stop-PhoneLinkProcesses
+    Stop-PhoneLinkServices | Out-Null
     Start-Sleep -Seconds 1
 
     $removed = $false
@@ -1725,8 +1932,8 @@ function Invoke-RemovePhoneLink {
     }
 
     if (Remove-ProvisionedPhoneLinkPackages) { $removed = $true }
-    if (Remove-PhoneLinkLeftoverFolders) { $removed = $true }
     if (Disable-PhoneLinkService) { $removed = $true }
+    if (Remove-PhoneLinkLeftoverFolders) { $removed = $true }
     Write-Host ""
     Remove-PhoneLinkPolicies
 
@@ -1734,13 +1941,18 @@ function Invoke-RemovePhoneLink {
     Write-Host ""
 
     if ($ok) {
-        Write-StatusLine 'OK' 'Phone Link — програми видалено з системи' 'Green'
         $remnants = @(Get-PhoneLinkDisabledItems)
-        if ($remnants.Count -gt 0) {
-            Write-Host "  [i] Залишки (Windows не дозволяє видалити повністю):" -ForegroundColor Gray
-            foreach ($r in $remnants) { Write-Host "      - $($r.Name)" -ForegroundColor DarkGray }
+        if ($remnants.Count -eq 0) {
+            Write-StatusLine 'OK' 'Phone Link повністю видалено' 'Green'
+            exit 0
         }
-        Write-Host "  Перезавантажте ПК." -ForegroundColor Gray
+        Write-StatusLine 'OK' 'Phone Link — програми видалено з системи' 'Green'
+        Write-Host "  [i] Залишки після видалення:" -ForegroundColor Gray
+        foreach ($r in $remnants) {
+            Write-Host "      - $($r.Name)" -ForegroundColor DarkGray
+            if ($r.Path) { Write-Host "        $($r.Path)" -ForegroundColor DarkGray }
+        }
+        Write-Host "  Перезавантажте ПК, якщо запис ще видно в Параметрах Windows." -ForegroundColor Gray
         exit 0
     }
     if ($removed) {
@@ -1794,14 +2006,11 @@ function Get-StoreAppStatus {
 
     $present = Test-AppxPatternsPresent -Patterns $Patterns
     $items = if ($present) { @(Get-StoreAppComponents -Patterns $Patterns) } else { @() }
-    $ver = ($items | Where-Object { $_.Version } | Select-Object -First 1).Version
-    if (-not $ver) {
-        $ver = (Get-AppxAllUserStoreEntries -Patterns $Patterns | Select-Object -First 1).Version
-    }
     $disabledItems = @()
     if (-not $present) {
         $disabledItems = @(Get-AppxRemnantItems -Patterns $Patterns)
     }
+    $ver = Resolve-AppStatusVersion -Items $items -DisabledItems $disabledItems -AppxPatterns $Patterns
     $hasRemnants = @($disabledItems).Count -gt 0
     $state = Resolve-AppState -Present:$present -DisabledRemnants:$hasRemnants
     $note = if ($state -eq 'Disabled') { $DisabledNote } else { '' }
@@ -2121,16 +2330,12 @@ function Get-ProgrammableAppStatus {
         }
     }
 
-    $ver = ($presentItems | Where-Object { $_.Version } | Select-Object -First 1).Version
-    if (-not $ver) {
-        $ver = (Get-AppxAllUserStoreEntries -Patterns $AppxPatterns | Select-Object -First 1).Version
-    }
-
     $present = Test-ProgrammableAppInstalled -AppxPatterns $AppxPatterns -SearchPatterns $SearchPatterns
     $disabledItems = @()
     if (-not $present) {
         $disabledItems = @(Get-AppxRemnantItems -Patterns $AppxPatterns)
     }
+    $ver = Resolve-AppStatusVersion -Items $presentItems -DisabledItems $disabledItems -AppxPatterns $AppxPatterns
     $hasRemnants = (-not $present) -and (@($disabledItems).Count -gt 0)
     $state = Resolve-AppState -Present:$present -DisabledRemnants:$hasRemnants
 
@@ -2345,6 +2550,111 @@ function Show-AppDetails {
     Write-Host ""
 }
 
+function Get-AppMenuLabel {
+    param([string]$Id)
+
+    switch ($Id) {
+        'GoogleDrive' { return 'Google Drive' }
+        'PhoneLink'   { return 'Phone Link' }
+        'News'        { return 'Microsoft News' }
+        'GetHelp'     { return 'Get Help' }
+        'Tips'        { return 'Tips (Поради)' }
+        'ToDo'        { return 'Microsoft To Do' }
+        default       { return $Id }
+    }
+}
+
+function Get-AppStateMenuLabel {
+    param([string]$State)
+
+    switch ($State) {
+        'Present'  { return '[присутнє]' }
+        'Disabled' { return '[вимкнено]' }
+        default    { return '[відсутнє]' }
+    }
+}
+
+function Get-AppMenuKey {
+    param([string]$Id)
+
+    switch ($Id) {
+        'OneDrive'    { return '1' }
+        'Skype'       { return '2' }
+        'Teams'       { return '3' }
+        'GoogleDrive' { return '4' }
+        'Copilot'     { return '5' }
+        'Xbox'        { return '6' }
+        'PhoneLink'   { return '7' }
+        'Bing'        { return '8' }
+        'News'        { return '9' }
+        'Weather'     { return 'A' }
+        'GetHelp'     { return 'B' }
+        'Tips'        { return 'C' }
+        'Clipchamp'   { return 'D' }
+        'LinkedIn'    { return 'E' }
+        'ToDo'        { return 'G' }
+        default       { return '' }
+    }
+}
+
+function Get-AppStateColor {
+    param([string]$State)
+
+    switch ($State) {
+        'Present'  { return 'Yellow' }
+        'Disabled' { return 'DarkYellow' }
+        default    { return 'Green' }
+    }
+}
+
+function Write-StatusTable {
+    param([array]$Apps)
+
+    Initialize-UkrainianConsole
+
+    $keyW = 4
+    $nameW = 28
+    $stateW = 14
+    $verW = 22
+
+    $pad = {
+        param([string]$Text, [int]$Width)
+        if ($Text.Length -ge $Width) { return $Text.Substring(0, $Width) }
+        return $Text + (' ' * ($Width - $Text.Length))
+    }
+
+    $border = '  +' + ('-' * ($keyW + 2)) + '+' + ('-' * ($nameW + 2)) + '+' + ('-' * ($stateW + 2)) + '+' + ('-' * ($verW + 2)) + '+'
+    $row = {
+        param([string]$Key, [string]$Name, [string]$State, [string]$Version)
+        $keyCol = if ($Key) { "[$Key]" } else { '' }
+        '  | ' + (& $pad $keyCol $keyW) + ' | ' + (& $pad $Name $nameW) + ' | ' + (& $pad $State $stateW) + ' | ' + (& $pad $Version $verW) + ' |'
+    }
+
+    Write-Host ""
+    Write-Host $border -ForegroundColor DarkGray
+    Write-Host (& $row '#' 'Додаток' 'Стан' 'Версія') -ForegroundColor White
+    Write-Host $border -ForegroundColor DarkGray
+
+    foreach ($app in $Apps) {
+        $ver = if ($app.Version) { "v$($app.Version)" } else { '' }
+        $line = & $row (Get-AppMenuKey $app.Id) (Get-AppMenuLabel $app.Id) (Get-AppStateMenuLabel $app.State) $ver
+        Write-Host $line -ForegroundColor (Get-AppStateColor $app.State)
+    }
+
+    Write-Host $border -ForegroundColor DarkGray
+    Write-Host (& $row 'H' 'Детальна перевірка всіх додатків' '' '') -ForegroundColor Cyan
+    Write-Host (& $row '0' 'Вихід' '' '') -ForegroundColor Gray
+    Write-Host $border -ForegroundColor DarkGray
+    Write-Host ""
+    Write-Host "  Легенда: " -NoNewline -ForegroundColor DarkGray
+    Write-Host "жовтий" -NoNewline -ForegroundColor Yellow
+    Write-Host " = присутнє  " -NoNewline -ForegroundColor DarkGray
+    Write-Host "зелений" -NoNewline -ForegroundColor Green
+    Write-Host " = відсутнє  " -NoNewline -ForegroundColor DarkGray
+    Write-Host "темно-жовтий" -NoNewline -ForegroundColor DarkYellow
+    Write-Host " = вимкнено / залишки" -ForegroundColor DarkGray
+}
+
 function Invoke-GetStatus {
     param([string]$Format)
 
@@ -2355,6 +2665,11 @@ function Invoke-GetStatus {
             $ver = ($app.Version -replace '\|', '/')
             Write-Output ('{0}|{1}|{2}' -f $app.Id, $app.State, $ver)
         }
+        return
+    }
+
+    if ($Format -eq 'Table') {
+        Write-StatusTable -Apps $apps
         return
     }
 
